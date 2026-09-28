@@ -3256,11 +3256,21 @@ async function processExcelFile(file) {
           }
           if (!dataNascimento) { errors++; errorDetails.push(`Linha ${index+2}: Data inválida`); continue; }
 
+          const inativoRaw = (row['Inativo'] || row['inativo'] || '').toString().trim();
+          const inativo = 
+            inativoRaw === '1' || 
+            inativoRaw.toLowerCase() === 'sim' || 
+            inativoRaw.toLowerCase() === 'true' ||
+            inativoRaw.toLowerCase() === 's';
+          const status = inativo ? 'inativo' : 'ativo';
+
           const pessoaData = {
             nomeCompleto: nome,
             dataNascimento: dataNascimento,
-            status: 'ativo',
+            status: status,
             ehDizimista: true,
+            movimentosPastorais: [],
+            filhos: []
           };
 
           const codigo = (row['Código dizimista'] || '').toString().trim();
@@ -3270,7 +3280,6 @@ async function processExcelFile(file) {
           if (conjuge) pessoaData.conjuge = { nome: conjuge, dataNascimento: null };
 
           const comunidadeTexto = (row['comunidade'] || row['Comunidade'] || '').toString().trim();
-          
           if (organizationIdDoContexto) {
             pessoaData.organizationId = organizationIdDoContexto;
             pessoaData.comunidadeContribui = currentContext.name || comunidadeTexto;
@@ -3283,7 +3292,7 @@ async function processExcelFile(file) {
               pessoaData.comunidadeContribui = orgEncontrada.nome;
             } else {
               semComunidade++;
-              errorDetails.push(`Linha ${index+2}: comunidade "${comunidadeTexto}" não encontrada — pessoa importada sem vínculo oficial.`);
+              errorDetails.push(`Linha ${index+2}: comunidade "${comunidadeTexto}" não encontrada.`);
             }
           } else {
             semComunidade++;
@@ -3295,7 +3304,8 @@ async function processExcelFile(file) {
           const bairro = (row['Bairro'] || '').toString().trim();
           if (bairro) pessoaData.bairro = bairro;
 
-          const telefone = (row['Telefone'] || '').toString().trim();
+          // ═══ LER "Contato" também ═══
+          const telefone = (row['Contato'] || row['Telefone'] || row['telefone'] || '').toString().trim();
           if (telefone) pessoaData.telefone = telefone;
 
           const resp = await fetch(`${API_URL}/pessoas`, {
@@ -3309,7 +3319,6 @@ async function processExcelFile(file) {
 
           if (resp.ok) added++;
           else { errors++; errorDetails.push(`Linha ${index+2}: ${await resp.text()}`); }
-
         } catch (err) {
           errors++;
           errorDetails.push(`Linha ${index+2}: ${err.message}`);
