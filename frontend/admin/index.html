@@ -1126,6 +1126,47 @@ tr:hover td { background: var(--indigo-50); }
 }
 .drop-icon { font-size: 2rem; margin-bottom: 8px; }
 
+/* Progresso da importação */
+.import-progress {
+  height: 10px;
+  background: var(--surface-3);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  margin: 14px 0 8px;
+}
+.import-progress-bar {
+  height: 100%;
+  width: 0;
+  background: var(--indigo-600);
+  border-radius: var(--radius-pill);
+  transition: width 0.25s ease;
+}
+.import-progress-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.import-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.import-errors {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 12px 0 0;
+  padding: 8px 12px 8px 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.import-errors li { padding: 2px 0; }
+
 /* ===== ALERT ===== */
 .alert {
   padding: 10px 14px;
@@ -1474,14 +1515,13 @@ tr:hover td { background: var(--indigo-50); }
     <div class="page" id="page-import" role="tabpanel" aria-labelledby="tab-import">
       <div class="card">
         <div class="card-title">Importar Planilha Excel</div>
-        <p style="font-size:13px;color:var(--ink2);margin-bottom:16px;">Faça upload de uma planilha <strong>.xlsx</strong> ou <strong>.xls</strong>.</p>
+        <p style="font-size:13px;color:var(--ink2);margin-bottom:16px;">Faça upload de uma planilha <strong>.xlsx</strong> ou <strong>.xls</strong>. Se uma comunidade estiver selecionada no topo, todas as linhas vão para ela; senão, a comunidade de cada linha é lida da coluna <strong>Comunidade</strong>. Quem já está cadastrado não é duplicado: só os campos que estiverem vazios no sistema são completados.</p>
         <div class="drop-zone" id="drop-zone" role="button" tabindex="0" aria-label="Selecionar arquivo para importar" onclick="document.getElementById('file-input').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('file-input').click();}">
           <div class="drop-icon">📂</div>
           <p><strong>Clique para selecionar</strong> ou arraste o arquivo aqui</p>
           <p style="font-size:12px;margin-top:4px;">.xlsx · .xls</p>
         </div>
         <input type="file" id="file-input" accept=".xlsx,.xls" style="display:none" onchange="handleFileImport(this)" />
-        <div id="import-result" class="hidden" style="margin-top:12px;" role="status" aria-live="polite"></div>
       </div>
       <div class="card">
         <div class="card-title">Modelo de planilha</div>
@@ -1494,6 +1534,19 @@ tr:hover td { background: var(--indigo-50); }
 </div>
 
 <!-- MODAL PESSOA -->
+<!-- IMPORT PROGRESS / RESULT -->
+<div class="modal-overlay hidden" id="import-modal">
+  <div class="modal" style="max-width:520px;" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+    <div class="modal-header">
+      <h2 id="import-modal-title">Importando planilha</h2>
+    </div>
+    <div id="import-modal-body" role="status" aria-live="polite"></div>
+    <div class="modal-footer hidden" id="import-modal-footer">
+      <button class="btn btn-primary" id="import-modal-ok" onclick="fecharImportModal()">OK</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay hidden" id="modal-overlay">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-header">
@@ -3218,133 +3271,221 @@ return nomeMaiusculo;
 
 
 // ===== IMPORT =====
-window.handleFileImport = function(inp) { if (inp.files?.[0]) processExcelFile(inp.files[0]); };
+const IMPORT_BATCH_SIZE = 25; // linhas por requisição (a barra avança a cada lote)
 
+window.handleFileImport = function(inp) {
+  const file = inp.files?.[0];
+  if (file) processExcelFile(file);
+  inp.value = ''; // permite escolher o mesmo arquivo de novo
+};
 
-async function processExcelFile(file) {
-  if (!window.XLSX) {
+async function ensureXLSX() {
+  if (window.XLSX) return;
+  await new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Não foi possível carregar a biblioteca de Excel. Verifique a conexão.'));
     document.head.appendChild(s);
-    await new Promise(res => s.onload = res);
-  }
+  });
+}
 
+// --- leitura tolerante da planilha ---
+function normKey(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+}
+function cellText(v) {
+  return v === null || v === undefined ? '' : String(v).trim();
+}
+function pickCol(row, aliases) {
+  for (const a of aliases) {
+    if (row[a] !== undefined && cellText(row[a]) !== '') return row[a];
+  }
+  return '';
+}
+function isoValida(y, m, d) {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  if (y < 1900 || y > new Date().getFullYear()) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+// Aceita dd/mm/aaaa, aaaa-mm-dd, número serial do Excel e Date. Retorna "aaaa-mm-dd" ou null.
+function parseDataPlanilha(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  if (v instanceof Date) return isoValida(v.getFullYear(), v.getMonth() + 1, v.getDate());
+  if (typeof v === 'number') {
+    const p = XLSX.SSF.parse_date_code(v);
+    return p ? isoValida(p.y, p.m, p.d) : null;
+  }
+  const t = String(v).trim();
+  let m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+  if (m) {
+    let y = Number(m[3]);
+    if (y < 100) y += y > (new Date().getFullYear() % 100) ? 1900 : 2000;
+    return isoValida(y, Number(m[2]), Number(m[1]));
+  }
+  m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return isoValida(Number(m[1]), Number(m[2]), Number(m[3]));
+  return null;
+}
+
+// --- modal de progresso / resultado ---
+function abrirImportModal(titulo) {
+  document.getElementById('import-modal-title').textContent = titulo;
+  document.getElementById('import-modal-footer').classList.add('hidden');
+  document.getElementById('import-modal').classList.remove('hidden');
+}
+window.fecharImportModal = function() {
+  document.getElementById('import-modal').classList.add('hidden');
+  document.getElementById('import-modal-body').innerHTML = '';
+};
+function mostrarProgresso(estado) {
+  const { total, feitas, criadas, atualizadas, semAlteracao, erros, etapa } = estado;
+  const pct = total ? Math.round((feitas / total) * 100) : 0;
+  document.getElementById('import-modal-body').innerHTML = `
+    <p style="font-size:13px;color:var(--ink-2);">${esc(etapa)}</p>
+    <div class="import-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${feitas}">
+      <div class="import-progress-bar" style="width:${pct}%"></div>
+    </div>
+    <div class="import-progress-label"><span>${feitas} de ${total} linhas</span><strong>${pct}%</strong></div>
+    <div class="import-stats">
+      <span>${criadas} novas</span>
+      <span>${atualizadas} atualizadas</span>
+      <span>${semAlteracao} sem novidades</span>
+      <span>${erros} com erro</span>
+    </div>`;
+}
+function mostrarResultadoImport(tipo, titulo, resumoHtml, problemas = []) {
+  document.getElementById('import-modal-title').textContent = titulo;
+  const lista = problemas.length
+    ? `<ol class="import-errors">${problemas.map(p => `<li>Linha ${p.linha}: ${esc(p.mensagem)}</li>`).join('')}</ol>`
+    : '';
+  document.getElementById('import-modal-body').innerHTML =
+    `<div class="alert alert-${tipo}" style="align-items:flex-start;margin-bottom:0;"><div>${resumoHtml}</div></div>${lista}`;
+  document.getElementById('import-modal-footer').classList.remove('hidden');
+  document.getElementById('import-modal-ok').focus();
+}
+
+async function processExcelFile(file) {
   const organizationIdDoContexto =
     currentContext.type === 'comunidade' ? currentContext.id : null;
 
-  const reader = new FileReader();
-  reader.onload = async (e) => {
-    try {
-      const wb = XLSX.read(e.target.result, { type: 'binary' });
-      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+  abrirImportModal('Importando planilha');
+  document.getElementById('import-modal-body').innerHTML =
+    '<p style="font-size:13px;color:var(--ink-2);">Lendo o arquivo…</p>';
 
-      let added = 0, errors = 0, semComunidade = 0;
-      const errorDetails = [];
+  try {
+    await ensureXLSX();
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+    const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
 
-      for (const [index, row] of rows.entries()) {
-        try {
-          const nome = (row['Nome'] || row['nome'] || '').toString().trim();
-          if (!nome) { errors++; errorDetails.push(`Linha ${index+2}: Nome vazio`); continue; }
+    if (rawRows.length === 0) {
+      mostrarResultadoImport('error', 'Importação não realizada', 'A planilha está vazia.');
+      return;
+    }
 
-          const nascRaw = (row['Data de nascimento'] || row['nascimento'] || '').toString().trim();
-          let dataNascimento = null;
-          if (nascRaw) {
-            const partes = nascRaw.split('/');
-            if (partes.length === 3) {
-              dataNascimento = `${partes[2]}-${partes[1].padStart(2,'0')}-${partes[0].padStart(2,'0')}`;
-            }
-          }
-          if (!dataNascimento) { errors++; errorDetails.push(`Linha ${index+2}: Data inválida`); continue; }
+    // normaliza os nomes das colunas (sem acento/maiúscula) para aceitar variações
+    const linhas = rawRows.map((raw, i) => {
+      const r = {};
+      for (const k of Object.keys(raw)) r[normKey(k)] = raw[k];
+      return {
+        linha: i + 2, // +1 do cabeçalho, +1 porque o Excel começa em 1
+        nomeCompleto: cellText(pickCol(r, ['nome', 'nome completo'])),
+        dataNascimento: parseDataPlanilha(pickCol(r, ['data de nascimento', 'nascimento', 'data nascimento'])),
+        codigoDizimista: cellText(pickCol(r, ['codigo dizimista', 'codigo do dizimista', 'codigo'])),
+        conjuge: cellText(pickCol(r, ['conjuge', 'esposo(a)', 'esposa', 'esposo'])),
+        telefone: cellText(pickCol(r, ['telefone', 'celular', 'fone'])),
+        endereco: cellText(pickCol(r, ['endereco', 'logradouro'])),
+        bairro: cellText(pickCol(r, ['bairro'])),
+        comunidade: cellText(pickCol(r, ['comunidade', 'capela'])),
+      };
+    });
 
-          const inativoRaw = (row['Inativo'] || row['inativo'] || '').toString().trim();
-          const inativo = 
-            inativoRaw === '1' || 
-            inativoRaw.toLowerCase() === 'sim' || 
-            inativoRaw.toLowerCase() === 'true' ||
-            inativoRaw.toLowerCase() === 's';
-          const status = inativo ? 'inativo' : 'ativo';
+    // sem comunidade selecionada, a planilha precisa trazer a coluna Comunidade
+    if (!organizationIdDoContexto && !linhas.some(l => l.comunidade)) {
+      mostrarResultadoImport('error', 'Importação não realizada',
+        'Nenhuma comunidade está selecionada e a planilha não tem a coluna <strong>Comunidade</strong>.<br>' +
+        'Selecione uma comunidade no topo da página ou adicione a coluna <strong>Comunidade</strong> à planilha.');
+      return;
+    }
 
-          const pessoaData = {
-            nomeCompleto: nome,
-            dataNascimento: dataNascimento,
-            status: status,
-            ehDizimista: true,
-            movimentosPastorais: [],
-            filhos: []
-          };
+    const estado = {
+      total: linhas.length, feitas: 0,
+      criadas: 0, atualizadas: 0, semAlteracao: 0, erros: 0,
+      etapa: organizationIdDoContexto
+        ? `Importando para ${currentContext.name}…`
+        : 'Identificando a comunidade de cada linha…',
+    };
+    const problemas = [];
+    let interrompido = false;
+    mostrarProgresso(estado);
 
-          const codigo = (row['Código dizimista'] || '').toString().trim();
-          if (codigo) pessoaData.codigoDizimista = codigo;
+    for (let i = 0; i < linhas.length; i += IMPORT_BATCH_SIZE) {
+      const lote = linhas.slice(i, i + IMPORT_BATCH_SIZE);
+      const res = await apiRequest('/pessoas/importar', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(organizationIdDoContexto ? { organizationId: organizationIdDoContexto } : {}),
+          linhas: lote,
+        }),
+      });
 
-          const conjuge = (row['Conjuge'] || '').toString().trim();
-          if (conjuge) pessoaData.conjuge = { nome: conjuge, dataNascimento: null };
-
-          const comunidadeTexto = (row['comunidade'] || row['Comunidade'] || '').toString().trim();
-          if (organizationIdDoContexto) {
-            pessoaData.organizationId = organizationIdDoContexto;
-            pessoaData.comunidadeContribui = currentContext.name || comunidadeTexto;
-          } else if (comunidadeTexto) {
-            const orgEncontrada = allOrganizations.find(
-              o => o.nome.trim().toLowerCase() === comunidadeTexto.toLowerCase()
-            );
-            if (orgEncontrada) {
-              pessoaData.organizationId = orgEncontrada.id;
-              pessoaData.comunidadeContribui = orgEncontrada.nome;
-            } else {
-              semComunidade++;
-              errorDetails.push(`Linha ${index+2}: comunidade "${comunidadeTexto}" não encontrada.`);
-            }
-          } else {
-            semComunidade++;
-          }
-
-          const endereco = (row['Endereço'] || row['Endereco'] || '').toString().trim();
-          if (endereco) pessoaData.endereco = endereco;
-
-          const bairro = (row['Bairro'] || '').toString().trim();
-          if (bairro) pessoaData.bairro = bairro;
-
-          // ═══ LER "Contato" também ═══
-          const telefone = (row['Contato'] || row['Telefone'] || row['telefone'] || '').toString().trim();
-          if (telefone) pessoaData.telefone = telefone;
-
-          const resp = await fetch(`${API_URL}/pessoas`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${sessionStorage.getItem('token')}`
-            },
-            body: JSON.stringify(pessoaData)
-          });
-
-          if (resp.ok) added++;
-          else { errors++; errorDetails.push(`Linha ${index+2}: ${await resp.text()}`); }
-        } catch (err) {
-          errors++;
-          errorDetails.push(`Linha ${index+2}: ${err.message}`);
+      if (res.ok && Array.isArray(res.data?.resultados)) {
+        for (const r of res.data.resultados) {
+          if (r.status === 'criada') estado.criadas++;
+          else if (r.status === 'atualizada') estado.atualizadas++;
+          else if (r.status === 'sem_alteracao') estado.semAlteracao++;
+          else { estado.erros++; problemas.push({ linha: r.linha, mensagem: r.mensagem || 'Erro desconhecido' }); }
         }
+      } else {
+        // o lote inteiro falhou (servidor fora do ar, sessão expirada, validação...)
+        const msg = Array.isArray(res.data?.message)
+          ? res.data.message.join('; ')
+          : (res.data?.message || 'Falha de comunicação com o servidor');
+        for (const l of lote) { estado.erros++; problemas.push({ linha: l.linha, mensagem: msg }); }
+        if (msg === 'Sessão expirada.') { estado.feitas += lote.length; interrompido = true; break; }
       }
 
-      await loadAllData();
-      const res = document.getElementById('import-result');
-      res.classList.remove('hidden');
-      res.innerHTML = `<div class="alert alert-${errors > 0 ? 'error' : 'success'}">
-        <strong>${added} importadas!</strong> ${errors > 0 ? `${errors} erros.` : ''}
-        ${semComunidade > 0 ? `<br>${semComunidade} sem vínculo oficial de comunidade.` : ''}
-        ${errorDetails.slice(0,5).join('<br>')}
-      </div>`;
-      setTimeout(() => res.classList.add('hidden'), 10000);
-
-    } catch (err) {
-      toast('Erro ao processar: ' + err.message, 'error');
+      estado.feitas += lote.length;
+      mostrarProgresso(estado);
     }
-  };
-  reader.readAsBinaryString(file);
+
+    if (interrompido) {
+      const restantes = estado.total - estado.feitas;
+      if (restantes > 0) problemas.push({ linha: '—', mensagem: `${restantes} linha(s) não foram processadas porque a sessão expirou.` });
+      mostrarResultadoImport('error', 'Importação interrompida',
+        `<strong>Sua sessão expirou.</strong> Entre novamente e importe a planilha de novo — quem já foi cadastrado não será duplicado.`,
+        problemas);
+      return;
+    }
+
+    estado.etapa = 'Atualizando a lista…';
+    mostrarProgresso(estado);
+    await loadAllData();
+
+    const resumo =
+      `<strong>Importação concluída.</strong><br>` +
+      `${estado.criadas} nova(s) · ${estado.atualizadas} atualizada(s) · ` +
+      `${estado.semAlteracao} já cadastrada(s) sem novidades · ${estado.erros} com erro`;
+    const tipo = estado.erros === 0 ? 'success'
+      : (estado.criadas + estado.atualizadas + estado.semAlteracao === 0 ? 'error' : 'warning');
+    mostrarResultadoImport(tipo, estado.erros === 0 ? 'Importação concluída' : 'Importação concluída com erros', resumo, problemas);
+
+  } catch (err) {
+    console.error('Importação:', err);
+    mostrarResultadoImport('error', 'Erro na importação', `Não foi possível processar o arquivo: ${esc(err.message)}`);
+  }
 }
 
-window.downloadTemplate = function() {
-  if (!window.XLSX) { toast('Carregando...', 'info'); return; }
-  const ws = XLSX.utils.aoa_to_sheet([['Nome','Código dizimista','Data de nascimento','Conjuge','Telefone','Endereco','Bairro']]);
+window.downloadTemplate = async function() {
+  try {
+    await ensureXLSX();
+  } catch (err) {
+    toast(err.message, 'error');
+    return;
+  }
+  const ws = XLSX.utils.aoa_to_sheet([['Nome','Código dizimista','Data de nascimento','Conjuge','Telefone','Endereco','Bairro','Comunidade']]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Dizimistas');
   XLSX.writeFile(wb, 'modelo_dizimistas.xlsx');

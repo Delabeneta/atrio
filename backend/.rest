@@ -1,163 +1,142 @@
-### LISTAR TODAS AS PESSOAS (ativas)
-GET http://localhost:3000/pessoas
+### ========================================
+### ÁTRIO - AUTENTICAÇÃO E USUÁRIOS
+### ========================================
 
-### LISTAR TODAS AS PESSOAS (incluindo inativas)
-GET http://localhost:3000/pessoas?incluirInativos=false
+@baseUrl = https://atrio-backend-523e.onrender.com
+# Para produção (Render), descomente a linha abaixo e comente a de cima
+# @baseUrl = https://atrio-backend-523e.onrender.com
 
-### BUSCAR PESSOA POR ID
-GET http://localhost:3000/pessoas/COLOQUE_O_ID_AQUI
+### ========================================
+### 1. LOGIN - Obter token de autenticação
+### ========================================
 
-### CRIAR PESSOA
-POST http://localhost:3000/pessoas
+# @name login
+POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
 {
-  "nomeCompleto": "João da Silva",
-  "dataNascimento": "2000-05-10",
-  "telefone": "(21)99999-9999",
-  "endereco": "Rua Magé, 123 - Centro",
-  "bairro": "Centro",
-  "cep": "25900-000",
-  "comunidadeParticipa": "Matriz",
-  "comunidadeContribui": "Matriz",
-  "ehDizimista": true,
-  "estadoCivil": "Casado",
-  "conjuge": {
-    "nome": "Maria da Silva",
-    "dataNascimento": "1992-08-10"
-  },
-  "filhos": [
-    {
-      "nome": "Pedro",
-      "dataNascimento": "2015-03-20"
-    },
-    {
-      "nome": "Ana",
-      "dataNascimento": "2018-07-15"
-    }
-  ],
-  "movimentosPastorais": ["Liturgia", "Coral"],
-  "batizado": true,
-  "temEucaristia": true,
-  "temCrisma": true,
-  "temMatrimonio": true,
-  "confessaRegularmente": true,
-  "frequenciaMissa": "Semanal",
-  "observacoes": "Família participa da comunidade há muitos anos.",
-  "ativo": true
+  "usernameOuEmail": "delabeneta",
+  "password": "admin123"
 }
 
-### ATUALIZAR PESSOA (APENAS campos enviados)
-PATCH http://localhost:3000/pessoas/cmr43o5wx000121fwjk5doj6i
-Content-Type: application/json
+### ========================================
+### 2. SALVAR TOKEN (execute após login)
+### ========================================
 
-{
-  "telefone": "(21)98888-7777",
-  "bairro": "Piabetá",
-  "comunidadeParticipa": "Piabetá",
-  "movimentosPastorais": ["Liturgia", "Catequese"],
-  "status": "ativo"
-}
+@authToken = {{login.response.body.token}}
 
-### REMOVER PESSOA (soft delete - apenas inativa)
-DELETE http://localhost:3000/pessoas/cmr42xxm1000020ghzjmy2jc6
+### ========================================
+### 3. USERS - Listar todos os usuários
+### ========================================
 
-### LISTAR TODAS AS PESSOAS (ativas)
-GET http://localhost:3000/pessoas
-
-### REATIVAR PESSOA
-PATCH http://localhost:3000/pessoas/COLOQUE_O_ID_AQUI/reativar
-Content-Type: application/json
-
-{
-  "ativo": true
-}
-
-
-
-### ============================================
-### CRUD DE USUÁRIOS DO SISTEMA
-### ============================================
-
-@baseUrl = http://localhost:3000
-
-### 1. CRIAR USUÁRIO ADMIN
-POST {{baseUrl}}/users
-Content-Type: application/json
-
-{
-  "username": "Rafael",
-  "password": "forte123",
-  "name": "Delabeneta",
-  "role": "admin"
-}
-
-### 2. CRIAR USUÁRIO SECRETARIA
-POST {{baseUrl}}/users
-Content-Type: application/json
-
-{
-  "username": "secretaria",
-  "password": "123456",
-  "name": "Secretária Paroquial",
-  "role": "member"
-}
-
-### 3. CRIAR USUÁRIO PADRE
-POST {{baseUrl}}/users
-Content-Type: application/json
-
-{
-  "username": "Renata",
-  "password": "@Bastiao19",
-  "name": "Laurinha",
-  "role": "member"
-}
-
-### 4. CRIAR USUÁRIO COORDENADOR
-POST {{baseUrl}}/users
-Content-Type: application/json
-
-{
-  "username": "coordenador",
-  "password": "123456",
-  "name": "Coordenador da Pastoral",
-  "role": "member"
-}
-
-### 5. LISTAR TODOS OS USUÁRIOS
 GET {{baseUrl}}/users
+Authorization: Bearer {{authToken}}
 
-### 6. BUSCAR USUÁRIO POR ID (substitua pelo ID real)
-GET {{baseUrl}}/users/SEU_ID_AQUI
+### ========================================
+### 4. USERS - Buscar usuário por ID
+### ========================================
 
-### 7. ATUALIZAR USUÁRIO
-PUT {{baseUrl}}/users/SEU_ID_AQUI
-Content-Type: application/json
+# Substitua USER_ID pelo ID do usuário (ex: cmt0sj4nz0000jsvy88bfo86q)
+GET {{baseUrl}}/users/USER_ID
+Authorization: Bearer {{authToken}}
 
-{
-  "name": "Secretária Maria Silva",
-  "role": "admin"
-}
+### ========================================
+### 5. USERS - Criar novo usuário
+### ========================================
 
-### 8. ATUALIZAR SENHA
-PUT {{baseUrl}}/users/SEU_ID_AQUI
-Content-Type: application/json
-
-{
-  "password": "nova_senha_123"
-}
-
-### 9. DELETAR USUÁRIO (cuidado!)
-DELETE {{baseUrl}}/users/SEU_ID_AQUI
-
-### 10. TENTAR CRIAR USUÁRIO COM USERNAME DUPLICADO (deve falhar)
 POST {{baseUrl}}/users
+Authorization: Bearer {{authToken}}
 Content-Type: application/json
 
 {
-  "username": "admin",
-  "password": "123456",
-  "name": "Teste Duplicado",
-  "role": "member"
+  "username": "novo_usuario",
+  "nome": "João Silva",
+  "email": "joao@email.com",
+  "role": "LIDER",
+  "organizationId": "cmt0wr3d50002vwvyub4gm0dt"
 }
+
+### ========================================
+### 6. USERS - Atualizar dados do usuário (nome, email, role)
+### ========================================
+
+# Substitua USER_ID pelo ID do usuário
+PATCH {{baseUrl}}/users/cmt0sj4nz0000jsvy88bfo86q
+Authorization: Bearer {{authToken}}
+Content-Type: application/json
+
+{
+  "nome": "Delabeneta",
+  "email": "rafaeldelabeneta14@gmail.com",
+  "username": "delabeneta"
+}
+
+### ========================================
+### 7. USERS - Resetar senha para o padrão da role
+### ========================================
+
+# Substitua USER_ID pelo ID do usuário
+# A senha será resetada para a senha padrão definida no .env para a role do usuário
+PATCH {{baseUrl}}/users/cmt0sj4nz0000jsvy88bfo86q
+Authorization: Bearer {d7fb9decd37bf78aaee26624d5a3929555a9149cab25ff872bed6e0f0a4b5f05}
+Content-Type: application/json
+
+{
+  "resetPassword": true
+}
+
+### ========================================
+### 8. USERS - Atualizar senha com valor específico (via script)
+### ========================================
+
+# ⚠️ ATENÇÃO: Esta rota só funciona se você adicionar o campo password no UpdateUserDto
+# E permitir atualização de senha no service.
+# Caso contrário, use a rota acima (resetPassword) ou o script.
+
+# PATCH {{baseUrl}}/users/USER_ID
+# Authorization: Bearer {{authToken}}
+# Content-Type: application/json
+# 
+# {
+#   "password": "nova_senha_123"
+# }
+
+### ========================================
+### 9. USERS - Vincular usuário a uma comunidade
+### ========================================
+
+# Substitua USER_ID pelo ID do usuário
+# Substitua ORGANIZATION_ID pelo ID da comunidade
+PATCH {{baseUrl}}/users/USER_ID/vincular-comunidade
+Authorization: Bearer {{authToken}}
+Content-Type: application/json
+
+{
+  "organizationId": "cmt0wr3d50002vwvyub4gm0dt"
+}
+
+### ========================================
+### 10. USERS - Excluir usuário
+### ========================================
+
+# Substitua USER_ID pelo ID do usuário
+DELETE {{baseUrl}}/users/USER_ID
+Authorization: Bearer {{authToken}}
+
+### ========================================
+### 11. AUTH - Logout
+### ========================================
+
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+
+{
+  "token": "{{authToken}}"
+}
+
+### ========================================
+### 12. AUTH - Verificar token (via health)
+### ========================================
+
+GET {{baseUrl}}/healthz
+Authorization: Bearer {{authToken}}
