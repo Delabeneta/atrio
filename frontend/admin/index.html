@@ -2302,8 +2302,7 @@ function renderTable() {
   } else if (currentFilter === 'inativos') {
     filtered = filtered.filter(p => p.status === 'inativo');
   } else if (currentFilter === 'dizimistas') {
-    filtered = filtered.filter(p => p.status === 'ativo' && p.codigoDizimista);
-  }
+    filtered = filtered.filter(p => (p.status === 'ativo' && p.codigoDizimista) || p.status === 'inativo');  }
 
   const term = (document.getElementById('search-input')?.value || '').toLowerCase().trim();
   if (term) {
@@ -3385,6 +3384,8 @@ async function processExcelFile(file) {
       return;
     }
 
+    const temColunaInativo = Object.keys(rawRows[0]).some(k => normKey(k) === 'inativo');
+
     // normaliza os nomes das colunas (sem acento/maiúscula) para aceitar variações
     const linhas = rawRows.map((raw, i) => {
       const r = {};
@@ -3399,6 +3400,7 @@ async function processExcelFile(file) {
         endereco: cellText(pickCol(r, ['endereco', 'logradouro'])),
         bairro: cellText(pickCol(r, ['bairro'])),
         comunidade: cellText(pickCol(r, ['comunidade', 'capela'])),
+        inativo: temColunaInativo ? (cellText(pickCol(r, ['inativo'])) || '0') : '',
       };
     });
 
@@ -3412,7 +3414,7 @@ async function processExcelFile(file) {
 
     const estado = {
       total: linhas.length, feitas: 0,
-      criadas: 0, atualizadas: 0, semAlteracao: 0, erros: 0,
+      criadas: 0, atualizadas: 0, semAlteracao: 0, avisos: 0, erros: 0,
       etapa: organizationIdDoContexto
         ? `Importando para ${currentContext.name}…`
         : 'Identificando a comunidade de cada linha…',
@@ -3436,6 +3438,7 @@ async function processExcelFile(file) {
           if (r.status === 'criada') estado.criadas++;
           else if (r.status === 'atualizada') estado.atualizadas++;
           else if (r.status === 'sem_alteracao') estado.semAlteracao++;
+          else if (r.status === 'aviso') { estado.avisos++; problemas.push({ linha: r.linha, mensagem: r.mensagem }); }
           else { estado.erros++; problemas.push({ linha: r.linha, mensagem: r.mensagem || 'Erro desconhecido' }); }
         }
       } else {
@@ -3467,10 +3470,14 @@ async function processExcelFile(file) {
     const resumo =
       `<strong>Importação concluída.</strong><br>` +
       `${estado.criadas} nova(s) · ${estado.atualizadas} atualizada(s) · ` +
-      `${estado.semAlteracao} já cadastrada(s) sem novidades · ${estado.erros} com erro`;
-    const tipo = estado.erros === 0 ? 'success'
-      : (estado.criadas + estado.atualizadas + estado.semAlteracao === 0 ? 'error' : 'warning');
-    mostrarResultadoImport(tipo, estado.erros === 0 ? 'Importação concluída' : 'Importação concluída com erros', resumo, problemas);
+      `${estado.semAlteracao} já cadastrada(s) sem novidades · ` +
+      `${estado.avisos} com aviso · ${estado.erros} com erro`;
+    const tipo = (estado.erros === 0 && estado.avisos === 0) ? 'success'
+      : (estado.criadas + estado.atualizadas + estado.semAlteracao === 0 && estado.avisos === 0 ? 'error' : 'warning');
+    mostrarResultadoImport(tipo,
+      (estado.erros === 0 && estado.avisos === 0) ? 'Importação concluída' : 'Importação concluída, confira os avisos',
+      resumo, problemas);
+
 
   } catch (err) {
     console.error('Importação:', err);

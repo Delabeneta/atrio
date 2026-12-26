@@ -47,6 +47,10 @@ export class ImportarLinhaDto {
   @IsString()
   @IsOptional()
   comunidade?: string | null;
+
+  @IsString()
+  @IsOptional()
+  inativo?: string | null;
 }
 
 export class ImportarPessoasDto {
@@ -68,7 +72,8 @@ export type StatusImportacao =
   | 'criada'
   | 'atualizada'
   | 'sem_alteracao'
-  | 'erro';
+  | 'erro'
+  | 'aviso';
 
 export interface ResultadoLinhaImportacao {
   linha: number;

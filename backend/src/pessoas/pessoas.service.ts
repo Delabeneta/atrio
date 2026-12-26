@@ -446,7 +446,16 @@ export class PessoasService {
       organizationId = encontradas[0].id;
     }
 
-    const codigo = this.limpar(linha.codigoDizimista);
+    // código 0 (ou 00, 000…) significa "sem código": salvamos null
+    // (o banco aceita vários null numa coluna @unique)
+    const codigoBruto = this.limpar(linha.codigoDizimista);
+    const codigo =
+      codigoBruto && Number(codigoBruto) === 0 ? null : codigoBruto;
+
+    // coluna "Inativo": vazio = a planilha não informou
+    const inativoTexto = this.limpar(linha.inativo)?.toLowerCase() ?? null;
+    const inativoInformado = inativoTexto !== null;
+    const inativo = ['1', 'sim', 'true', 's'].includes(inativoTexto ?? '');
     const dataNascimento = this.parseDataIso(linha.dataNascimento);
     const telefone = this.limpar(linha.telefone);
     const endereco = this.limpar(linha.endereco)?.toUpperCase() ?? null;
@@ -531,7 +540,20 @@ export class PessoasService {
         campos.push('comunidade');
       }
 
+      // planilha diz "inativo" e no sistema está ativo → inativa
+      if (inativo && existente.status !== 'inativo') {
+        data.status = 'inativo';
+        campos.push('status inativo');
+      }
+
+      // planilha diz "ativo" mas no sistema já está inativo → só avisa
+      const aviso =
+        inativoInformado && !inativo && existente.status === 'inativo'
+          ? `${nome}: está INATIVO no sistema, mas a planilha o marca como ativo (status não foi alterado, confira)`
+          : null;
+
       if (campos.length === 0) {
+        if (aviso) return { linha: n, status: 'aviso', mensagem: aviso };
         return {
           linha: n,
           status: 'sem_alteracao',
@@ -549,8 +571,10 @@ export class PessoasService {
       });
       return {
         linha: n,
-        status: 'atualizada',
-        mensagem: `${nome}: preenchido ${campos.join(', ')}`,
+        status: aviso ? 'aviso' : 'atualizada',
+        mensagem: aviso
+          ? `${aviso} (também preenchido: ${campos.join(', ')})`
+          : `${nome}: preenchido ${campos.join(', ')}`,
       };
     }
 
@@ -559,17 +583,20 @@ export class PessoasService {
       return erro('Data de nascimento ausente ou inválida');
     }
 
-    const codigoDizimista =
-      codigo ?? (await this.gerarCodigoDizimista(organizationId));
+    // inativo não consome número da sequência da comunidade
+    const codigoDizimista = inativo
+      ? null
+      : (codigo ?? (await this.gerarCodigoDizimista(organizationId)));
 
     const data: any = {
       nomeCompleto: nome,
       dataNascimento,
-      status: 'ativo',
+      status: inativo ? 'inativo' : 'ativo',
       ehDizimista: true,
       organizationId,
       codigoDizimista,
     };
+
     if (telefone) data.telefone = telefone;
     if (endereco) data.endereco = endereco;
     if (bairro) data.bairro = bairro;
